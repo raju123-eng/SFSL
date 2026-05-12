@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function getRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin() {
+      return isSignedIn() && getRole() == 'admin';
+    }
+    function isNGO() {
+      return isSignedIn() && getRole() == 'ngo';
+    }
+    function isVolunteer() {
+      return isSignedIn() && getRole() == 'volunteer';
+    }
+    function isDonor() {
+      return isSignedIn() && getRole() == 'donor';
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Donations collection
+    match /donations/{donationId} {
+      allow read: if isSignedIn();
+      allow create: if isDonor();
+      allow update: if
+        // donor can update their own donation
+        (isDonor() && resource.data.donorId == request.auth.uid) ||
+        // NGO can claim available donations
+        (isNGO() && resource.data.status == 'available') ||
+        // Volunteer can update assigned tasks
+        (isVolunteer() && resource.data.assignedVolunteerId == request.auth.uid) ||
+        isAdmin();
+      allow delete: if
+        (isDonor() && resource.data.donorId == request.auth.uid) || isAdmin();
+    }
+
+    // Notifications collection
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // Delivery Tasks collection
+    match /deliveryTasks/{taskId} {
+      allow read: if isSignedIn();
+      allow create: if isNGO() || isAdmin();
+      allow update: if
+        (isVolunteer() && resource.data.volunteerId == request.auth.uid) ||
+        isNGO() || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Analytics collection (admin only)
+    match /analytics/{docId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+  }
+}
